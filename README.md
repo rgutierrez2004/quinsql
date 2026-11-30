@@ -27,11 +27,11 @@ the same workflow.
 
 | Interactive REPL with Schema-Aware Completion | Schedule jobs to run SQL scripts in all platforms |
 | :---: | :---: |
-| <img src="images/auto-completion.gif" alt="Auto Complete" width="400"> | <img src="images/schedule-job.gif" alt="Schedule Job" width="400"> |
+| <img src="images/auto-completion.gif" alt="Auto Complete" width="380"> | <img src="images/schedule-job.gif" alt="Schedule Job" width="380"> |
 
-| Schema analysis with Dependency Graph — `/graph show` | Analyze, Test and Evaluate Deep Sec Policies |
+| Schema analysis with Dependency Graph | Analyze, Test and Evaluate Deep Sec Policies |
 | :---: | :---: |
-| <img src="images/graph-show.gif" alt="Dependency Graph" width="400"> | <img src="images/dds-policies.gif" alt="DDS Policies" width="400"> |
+| <img src="images/graph-show.gif" alt="Dependency Graph" width="380"> | <img src="images/dds-policies.gif" alt="DDS Policies" width="380"> |
 
 ## Features
 
