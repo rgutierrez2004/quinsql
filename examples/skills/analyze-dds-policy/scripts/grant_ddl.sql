@@ -134,7 +134,7 @@ lines AS (
   UNION ALL
   SELECT 3004, '  GRANTED ON ' || pl.powner || '.' || pl.pname FROM hdr h CROSS JOIN parent_list pl WHERE h.xtab = 'Y'
   UNION ALL
-  SELECT 3005, '  WHERE ' || h.predicate FROM hdr h WHERE h.predicate IS NOT NULL
+  SELECT 3005, '  WHERE ' || REGEXP_REPLACE(h.predicate, '^\s+|\s+$', '') FROM hdr h WHERE h.predicate IS NOT NULL
   UNION ALL
   SELECT 3006, '  TO ' || gl.txt FROM hdr h CROSS JOIN grantee_list gl WHERE h.xtab = 'N'
   UNION ALL
@@ -146,12 +146,18 @@ lines AS (
                || ''', ''YYYY-MM-DD HH24:MI:SS.FF6 TZH:TZM'')'
   FROM   hdr h WHERE h.end_time IS NOT NULL
   UNION ALL
-  SELECT 3009, ';' FROM hdr
-  UNION ALL
   -- 4xxx: mandatory access control on the protected object
   SELECT 4000, 'SET USE DATA GRANTS ONLY ON ' || h.object_owner || '.' || h.object_name || ' ENABLED;'
   FROM   hdr h WHERE h.mac = 'Y'
+),
+-- The terminating ';' belongs on the grant's last line, not on its own row.
+ddl AS (
+  SELECT seq,
+         line || CASE WHEN FLOOR(seq / 1000) = 3
+                       AND seq = MAX(seq) OVER (PARTITION BY FLOOR(seq / 1000))
+                      THEN ';' END AS line
+  FROM   lines
 )
 SELECT line AS ddl
-FROM   lines
+FROM   ddl
 ORDER  BY seq

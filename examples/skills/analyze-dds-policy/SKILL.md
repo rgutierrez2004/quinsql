@@ -43,15 +43,17 @@ collapse them, so never query that view yourself — use the scripts.
 3. **Detail** of one policy — run, in this order, with binds
    `{"owner": "<OWNER>", "grant_name": "<GRANT_NAME>"}`; each displays its grid:
    1. `scripts/grant_detail.sql` — header: protected object, `GRANT_KIND`
-      (`DIRECT`/`CROSS-TABLE`), `MAC_ONLY`, `STATUS`, time window, predicate.
+      (`DIRECT`/`CROSS-TABLE`), `MAC_ONLY`, `STATUS`, time window.
       No row → the policy does not exist; re-run step 2 with the name as
       filter and stop.
-   2. `scripts/grant_privileges.sql` — one row per privilege with `SCOPE`
+   2. `scripts/grant_predicate.sql` — the row predicate as one wrapped line;
+      no row means no predicate (all rows).
+   3. `scripts/grant_privileges.sql` — one row per privilege with `SCOPE`
       (`ALL COLUMNS`, `COLUMN LIST`, `ALL COLUMNS EXCEPT`) and the columns.
-   3. `scripts/grant_grantees.sql` — grantees; for each data role its kind
+   4. `scripts/grant_grantees.sql` — grantees; for each data role its kind
       (local / external mapping), the database roles it carries and who holds
       it (`GRANTED_TO`, with any validity window).
-   4. `scripts/grant_parent_privileges.sql` — **only if** `GRANT_KIND` is
+   5. `scripts/grant_parent_privileges.sql` — **only if** `GRANT_KIND` is
       `CROSS-TABLE`: the privileges required on the parent object.
    Then summarise in a few sentences: who can do what on which rows/columns,
    whether the policy is in force (`STATUS`, `MAC_ONLY`), and anything odd
@@ -110,5 +112,6 @@ collapse them, so never query that view yourself — use the scripts.
   returned.
 - `SYS.END_USER_CONTEXT_DEFAULT_GRANT` (grantee `PUBLIC`) is Oracle-supplied;
   mention it as such and never propose dropping or changing it.
-- Predicates may reveal business rules; show them, never paraphrase them as
-  facts about the data itself.
+- Predicates may reveal business rules; show them verbatim as inline code
+  (backticks), never inside a fenced code block, and never paraphrase them
+  as facts about the data itself.

@@ -114,6 +114,12 @@ SQL script assembles the text instead and returns one line per row, so a
   gives the roles active in each context; `CONTEXT_ID` is the join key to the
   audit trail. From inside a session, `V$END_USER_DATA_ROLE` shows the roles
   of the current request.
+- A `THROUGH_APPLICATION` context is **persistent per end user** — one row in
+  `DBA_END_USER_SECURITY_CONTEXTS` keyed by `LOOKUP_KEY` from the token, with
+  `INACTIVE_TIMEOUT_MINUTES` (default 60). Every push *merges*: attribute keys
+  absent from a payload keep their previous value, so a client must send the
+  complete attribute document (schema defaults + current values) to retract
+  an attribute — there is no "delete key" in a push.
 - `scripts/enable_dds_audit_policy.sql` follows the guide's example policy
   and adds `SELECT/INSERT/UPDATE/DELETE ON <protected object>`; it needs the
   `AUDIT_ADMIN` role. Unified audit records can be numerous: mention

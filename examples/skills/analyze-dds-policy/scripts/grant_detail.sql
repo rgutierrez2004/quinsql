@@ -1,5 +1,5 @@
 -- Header of one Deep Data Security policy (data grant): protected object, kind,
--- predicate, time window, mandatory-access-control flag and derived status.
+-- time window, mandatory-access-control flag and derived status.
 -- @display
 -- Binds: &owner, &grant_name  (plain identifiers)
 SELECT g.owner,
@@ -19,8 +19,7 @@ SELECT g.owner,
        TO_CHAR(MIN(g.start_time), 'YYYY-MM-DD HH24:MI:SS TZH:TZM') AS start_time,
        TO_CHAR(MIN(g.end_time),   'YYYY-MM-DD HH24:MI:SS TZH:TZM') AS end_time,
        LISTAGG(DISTINCT g.invalid_column_name, ',')
-         WITHIN GROUP (ORDER BY g.invalid_column_name)             AS invalid_columns,
-       MIN(g.predicate)                                            AS predicate
+         WITHIN GROUP (ORDER BY g.invalid_column_name)             AS invalid_columns
 FROM   dba_data_grants g
 WHERE  g.owner      = UPPER('&owner')
 AND    g.grant_name = UPPER('&grant_name')
