@@ -1,0 +1,83 @@
+# QuinSQL external-authentication config — Microsoft Entra ID + Oracle Deep Data Security
+#
+# This file describes the identity provider and the data-access pattern. It is
+# read once by `connect-save --config` to create a connection profile; the
+# profile then lives in profiles.db and this file is no longer needed.
+# `connect-save` verifies TLS server trust, the metadata profile, the IdP
+# discovery document and the pool account before saving anything.
+#
+# Usage
+#   quinsql connect-save --name ENTRApro --type entra --grant <auth-code|device-code|client-credentials> \
+#       --dsn tcps://<db-host>:2484/<service> [--wallet-path <dir>] --config entra-id.toml
+#
+#   --grant auth-code           browser sign-in on this machine (loopback callback, PKCE);
+#                               the app registration needs the redirect URI
+#                               http://localhost:<callback_port>/callback
+#   --grant device-code         sign-in from another device; the app registration needs
+#                               "Allow public client flows" enabled
+#   --grant client-credentials  no end user: QuinSQL acts as the application itself
+#                               (requires access = "direct-app")
+#   --wallet-path <dir>         directory holding ewallet.pem with the database server
+#                               certificate (or its CA) when it is not trusted by the OS store
+#
+# Secrets (client_secret, pool_password) are read once at connect-save, moved
+# to the credential store (OS keychain or encrypted file) and never written to
+# profiles.db. Unknown keys are rejected, so typos surface at save time.
+
+# REQUIRED for every external type: a local DBA-level profile used only for
+# dictionary reads (/deepsec eval, prerequisite checks, application name lookup).
+metadata_profile = "SYSTEMpro"
+
+[database]
+# Which Oracle DDS data-access pattern this profile uses (DDS guide,
+# four distinct values, no aliases):
+#   "direct-user"    End users connect directly — the session is opened
+#                    with the END USER's token. Roles come from the token claims
+#                    (AZURE_ROLE mappings); a replacement context cannot be
+#                    attached (ORA-46086), so /deepsec is inspect/eval only.
+#                    --grant auth-code | device-code. pool_user does not apply.
+#   "direct-app"     Applications / AI agents connect directly — the
+#                    session is opened with the APPLICATION's client-credentials
+#                    token (APPLICATION IDENTITY mapped to
+#                    AZURE_CLIENT_ID=<client_id>, or a global user IDENTIFIED
+#                    GLOBALLY AS 'AZURE_CLIENT_ID=<client_id>').
+#                    --grant client-credentials only. pool_user does not apply.
+#   "on-behalf-of"   Application accesses the DB on behalf of end users —
+#                    session opened with the app token, or as pool_user/password
+#                    when pool_user is set; only the end user's authorization
+#                    applies. --grant auth-code | device-code.
+#   "in-app-context" End users operate in the context of an application —
+#                    same session credential as "on-behalf-of", plus the data
+#                    roles granted to the application identity.
+#                    --grant auth-code | device-code.
+access = "on-behalf-of"
+# pool_user = "ddslab_pool"       # only valid with access = "on-behalf-of" /
+                                  # "in-app-context": the session is then
+                                  # pool_user/password instead of the app token.
+                                  # Leave commented for the app-token profiles (ENTRA-obo,
+                                  # ENTRA-inapp); set it only for ENTRA-obo-pool. The DDS lab
+                                  # account is DDSLAB_POOL (examples/dds-lab/05_pool_account.sql).
+                                  # Password prompted at connect-save and kept in the credential store.
+# pool_password = "..."           # optional, unattended creation only (moved to the credential store)
+
+[idp]
+provider      = "entra"
+tenant_id     = "<tenant-guid>"               # issuer = https://login.microsoftonline.com/<tenant_id>/v2.0
+client_id     = "<app-registration-client-id>"
+client_secret = "<client-secret>"             # moved to the credential store at connect-save
+# Scope exposed by the database's app registration (Application ID URI + sessions:scope:connect)
+db_scope      = "https://<tenant-domain>/<database-app-id>/sessions:scope:connect"
+# app_scope   = "https://<tenant-domain>/<database-app-id>/.default"   # client-credentials scope; default derived from db_scope
+# extra_scopes = ["openid", "profile"]        # default for entra
+# refresh_tokens = true                        # default; offline_access → silent sign-in renewal
+
+# auth-code only — http://<callback_host>:<callback_port><callback_path>
+callback_host = "localhost"                   # default "localhost"
+callback_port = 8765                          # default 8765; 0 = random port (Entra allows any loopback port)
+# callback_path = "/callback"                 # default "/callback"
+
+# device-code only
+# device_poll_interval_secs = 5               # default 5; the server's interval wins when present
+
+# both grants
+# login_timeout_secs = 300                    # default 300

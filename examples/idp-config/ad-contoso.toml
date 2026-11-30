@@ -1,0 +1,121 @@
+# QuinSQL external-authentication config — Active Directory / LDAP directory + Oracle Deep Data Security
+#
+# Directory profiles (--type ad | ldap) authenticate the person against the
+# directory and push a database-managed END USER two-tuple identity
+# { end_user_name, database_access_token } on an application session. The
+# database never talks to the directory: it only has to know the END USER
+# by name (CREATE END USER <name>), and the application (client credentials
+# in [idp]) must be registered in the identity provider the PDB is bound to.
+#
+# Usage
+#   quinsql connect-save --name ADpro --type ad --user <login> \
+#       --dsn tcps://<db-host>:2484/<service> [--wallet-path <dir>] --config ad-contoso.toml
+#
+#   --type ad | ldap   ad applies Active Directory defaults (user class "user",
+#                      login attribute sAMAccountName, group class "group",
+#                      memberOf membership, nested groups); ldap applies the
+#                      generic defaults (inetOrgPerson / uid / groupOfNames).
+#                      Every default can be overridden below.
+#   --user <login>     the directory login (sAMAccountName for AD, uid for
+#                      LDAP). Its directory password is prompted once at
+#                      connect-save, verified with a bind and kept in the
+#                      credential store — selecting the profile later does not
+#                      prompt. No --grant: there is no OIDC user grant.
+#   --fresh / --login / --no-browser are rejected for directory profiles.
+#
+# connect-save verifies TLS server trust, the metadata profile, the directory
+# bind + user lookup (DN, groups → roles, attributes are shown by connect-test), the IdP
+# discovery document and the pool account before saving anything.
+# Secrets (client_secret, pool_password, directory passwords) are moved to the
+# credential store and never written to profiles.db. Unknown keys are
+# rejected, so typos surface at save time.
+
+# REQUIRED for every external type: a local DBA-level profile used only for
+# dictionary reads (/deepsec eval, prerequisite checks, application name lookup).
+metadata_profile = "SYSTEMpro"
+
+[database]
+# Directory profiles cannot be "direct-user" (there is no token identity).
+# The other patterns work as for oci/entra — "direct-app" / "on-behalf-of" /
+# "in-app-context", with or without pool_user (see oci-iam.toml).
+access = "on-behalf-of"
+# pool_user = "<pool account>"    # session as pool_user/password instead of the app token
+
+[directory]
+# ── connection ─────────────────────────────────────────────────────────────
+server       = "ldaps://dc01.corp.example.com:636"    # ldap://host[:389] | ldaps://host[:636]
+tls_ca_file  = "/etc/pki/corp-ca.pem"                 # PEM of the directory's CA; system roots when omitted
+# starttls   = false                                  # ldap:// + STARTTLS instead of ldaps
+# tls_insecure = false                                # never in production; warned on every connect
+timeout_secs = 10
+
+# ── authentication ─────────────────────────────────────────────────────────
+# "user": bind as the person directly (AD lets an authenticated user read
+#         their own entry and groups — no service account needed).
+# "service": bind as bind_dn first, search the user, then bind as the found
+#         user DN to verify the password (directories that deny self-reads).
+#         The bind password is prompted at connect-save ("Bind password for
+#         <bind_dn>:") and kept in the credential store.
+bind_mode        = "user"
+user_dn_template = "{user}@corp.example.com"          # user mode: UPN for AD, or "uid={user},ou=People,dc=…" for LDAP
+# bind_dn        = "CN=svc-quinsql,OU=Service Accounts,DC=corp,DC=example,DC=com"   # service mode
+
+# ── user lookup ────────────────────────────────────────────────────────────
+base_dn      = "DC=corp,DC=example,DC=com"            # REQUIRED; default for user_base_dn / group_base_dn
+user_base_dn = "OU=Employees,DC=corp,DC=example,DC=com"
+# user_class   = "user"                               # ad default; ldap: inetOrgPerson
+# user_attr    = "sAMAccountName"                     # login attribute; ldap: uid
+# user_filter  = "(employeeType=staff)"               # optional extra filter ANDed in
+# username_attr = "sAMAccountName"                    # value sent as end_user_name — must match the CREATE END USER name; default: user_attr
+user_attrs   = ["department", "displayName", "mail", "userPrincipalName"]   # fetched into euc.directory, available to attribute_map
+
+# ── group lookup ───────────────────────────────────────────────────────────
+# ad defaults: group_class = "group", membership_mode = "user" (memberOf),
+# nested_groups = true (LDAP_MATCHING_RULE_IN_CHAIN); the primary group
+# (Domain Users) is resolved from primaryGroupID as well.
+# ldap defaults: groupOfNames / member, membership_mode = "both", bounded walk.
+group_base_dn = "DC=corp,DC=example,DC=com"
+# group_class       = "group"
+# group_name_attr   = "cn"
+# membership_mode   = "user"                          # user | group | both
+# group_member_attr = "member"                        # groupOfNames: member · groupOfUniqueNames: uniqueMember · posixGroup: memberUid
+# user_member_attr  = "memberOf"
+# nested_groups     = true
+# max_depth         = 5
+
+# ── membership → data_roles ────────────────────────────────────────────────
+# Every group the user belongs to is turned into a data role NAME in three steps:
+#
+# 1. group_to_role (default): take the group CN and upper-case it — a data
+#    role of that name is expected to exist in the database:
+#      Sales_WEST → SALES_WEST, Domain Users → DOMAIN_USERS
+#    (data role names are SQL identifiers; the result is always upper-cased;
+#    optional strip_prefix / add_prefix, e.g. { strip_prefix = "DB_", add_prefix = "APP_" }).
+# 2. role_map OVERRIDES the default for specific groups: key = group DN
+#    (matched case-insensitively), value = the data role that really exists.
+#    Use it when the directory group name is not the database role name.
+# 3. role_filter (regex) decides which mapped names are REQUESTED in
+#    data_roles; the others are still listed in euc.directory.groups with
+#    their mapped name, just not sent. Without it every group is requested
+#    (DOMAIN_USERS and the like are unknown to the database — harmless but noise).
+# group_to_role = { source = "name", strip_prefix = "", add_prefix = "", case = "upper" }
+role_map    = { "CN=Sales_WEST,OU=Groups,DC=corp,DC=example,DC=com" = "SALES_WEST_ROLE" }
+role_filter = "^SALES_"
+# send_groups_as_roles = true       # false → nothing requested at all; groups shown in euc/eval only
+
+# ── directory attributes → attributes ──────────────────────────────────────
+# Directory attributes fetched through user_attrs become END USER CONTEXT
+# attributes of attribute_context (an END USER CONTEXT the policies read).
+attribute_context = "SALES.SALES_CTX"
+attribute_map     = { department = "department", mail = "email" }   # directory attribute = context property
+attribute_case    = "upper"        # upper (default) | lower | as-is — predicates compare values case-sensitively
+
+[idp]
+# The application's client credentials: they produce database_access_token
+# and (without pool_user) the session logon. Same fields as oci-iam.toml /
+# entra-id.toml for the provider the PDB is bound to.
+provider      = "oci"
+issuer        = "https://idcs-<domain-id>.identity.oraclecloud.com"
+client_id     = "<confidential-application-client-id>"
+client_secret = "<client-secret>"             # moved to the credential store at connect-save
+db_scope      = "https://<db-host>:<port>/<service>all"
