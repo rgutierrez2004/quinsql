@@ -1,6 +1,6 @@
 ![Static Badge](https://img.shields.io/badge/License-Freeware-brightgreen?style=plastic)
 ![Static Badge](https://img.shields.io/badge/Github-Repo-blue?style=plastic&logo=github&link=https%3A%2F%2Fgithub.com%2Frgutierrez2004%2Fquinsql)
-![Static Badge](https://img.shields.io/badge/Coverage-95%25-orange)
+![Static Badge](https://img.shields.io/badge/Rust-Built-blue?style=plastic&logo=rust&logoColor=black&labelColor=orange)
 ![Static Badge](https://img.shields.io/badge/Apple-OS-yellow?style=plastic&logo=apple&logoColor=white)
 ![Static Badge](https://img.shields.io/badge/Linux-OS-yellow?style=plastic&logo=linux&logoColor=white)
 ![Static Badge](https://img.shields.io/badge/Windows-OS-yellow?style=plastic&logo=git%20for%20windows&logoColor=white)
@@ -25,18 +25,13 @@ the same workflow.
 
 ## Screenshots
 
-### Interactive REPL with Schema-Aware Completion
+| Interactive REPL with Schema-Aware Completion | Schedule jobs to run SQL scripts in all platforms |
+| :---: | :---: |
+| <img src="images/auto-completion.gif" alt="Auto Complete" width="400"> | <img src="images/schedule-job.gif" alt="Schedule Job" width="400"> |
 
-![Auto-completion](images/auto-completion.gif)
-
-### Schedule jobs to run SQL scripts in all platforms (Windows, Linux and MacOS)
-
-![Schedule-job](images/schedule-job.gif)
-
-### Schema analysis with Dependency Graph — `/graph show`
-
-![Graph-show](images/graph-show.gif)
-
+| Schema analysis with Dependency Graph — `/graph show` | Analyze, Test and Evaluate Deep Sec Policies |
+| :---: | :---: |
+| <img src="images/graph-show.gif" alt="Dependency Graph" width="400"> | <img src="images/dds-policies.gif" alt="DDS Policies" width="400"> |
 
 ## Features
 
@@ -108,8 +103,10 @@ with additional formats beyond the SQLcl baseline.
 | Statement classification — READ / WRITE / DDL / DESTRUCTIVE | Available |
 | Per-profile safety policies — `allow`, `confirm`, `plan` | Available |
 | Undo-first execution — flashback / export-before-drop for destructive operations | Coming soon |
-| `/audit` — query execution history (actor, blast-radius, outcome, AI rationale) | Partial — command available; full pipeline coverage and JSONL export coming soon |
+| `/audit` — query execution history (actor, blast-radius, outcome, AI rationale) | Available |
 | Blast-radius color coding in the REPL status bar | Available |
+| `/deepsec` — analyze, test and evaluate Deep Data Security policies ([DDS Guide](USERGUIDE-DDS.md)) | Available |
+| External identity profiles — sign in through OCI IAM, Microsoft Entra ID, LDAP or Active Directory and connect as that end user | Available |
 
 ### AI Capabilities
 
@@ -217,7 +214,7 @@ You will be prompted for the password once. It is stored in the OS keychain
 ### 3 — Connect
 
 ```
-quinsql connect -p hr-dev
+quinsql connect hr-dev
 ```
 
 Or connect via profile picker:
@@ -262,7 +259,26 @@ Move jobs between machines with `quinsql export backup.zip
 `[smtp]` block in `config.toml` (password stored via `/schedule
 smtp-password`).
 
-### 7 — Ask in natural language
+### 7 — Connect as an end user and evaluate Deep Data Security
+
+```bash
+# profile that signs in through OCI IAM and connects on behalf of the end user
+quinsql connect-save --name OCI-obo --type oci --grant auth-code \
+                     --dsn tcps://dbhost:2484/PDB1 --config oci-iam.toml
+quinsql connect OCI-obo
+```
+
+```
+/deepsec euc                                   # the end-user context the database received
+/deepsec set attributes.HR.CTX.region=WEST     # change an attribute, re-push, run the query again
+/deepsec eval                                  # which data roles are active and what they grant
+```
+
+QuinSQL is the application: it sends the same end-user context a real
+application would, so you can inspect, change and evaluate DDS policies for any
+user without deploying code. See the [DDS Guide](USERGUIDE-DDS.md).
+
+### 8 — Ask in natural language
 
 ```toml
 # ~/.quinsql/config.toml
@@ -285,6 +301,7 @@ quinsql llm-key set      # store the API key once (OS keychain)
 | [TUI Guide](USERGUIDE-TUI.md) | Interactive REPL, slash-commands, autocompletion, scroll mode |
 | [AI Guide](USERGUIDE-AI.md) | /ask, ORA-error explain and fix, agent skills, skill-writing best practices |
 | [LOAD / UNLOAD Guide](USERGUIDE-LOAD-UNLOAD.md) | Data import/export, Parquet, Arrow, all format options |
+| [DDS Guide](USERGUIDE-DDS.md) | Oracle Deep Data Security: data access patterns, OCI IAM / Entra ID / LDAP / AD profiles, `/deepsec` |
 
 ## License
 

@@ -16,6 +16,7 @@ alternative for SQL\*Plus and SQLcl with no JVM, no Oracle Client required.
 - [Connection Profiles](#connection-profiles)
   - [Saving a profile](#saving-a-profile)
   - [Connecting](#connecting)
+  - [External identity profiles (OCI IAM, Entra ID, LDAP, AD)](#external-identity-profiles-oci-iam-entra-id-ldap-ad)
   - [Deleting a profile](#deleting-a-profile)
 - [Modes of Operation](#modes-of-operation)
 - [Administration](#administration)
@@ -53,6 +54,11 @@ scheduler** (Linux, macOS, and Windows) and get notified on completion.
   explains and fixes ORA errors, and can run agent skills — Markdown runbooks in the
   Anthropic SKILL.md format. Works with any LLM or fully offline; every AI-proposed
   statement passes the same safety pipeline. See the [AI Guide](USERGUIDE-AI.md).
+- **Deep Data Security** — sign in through OCI IAM, Microsoft Entra ID, LDAP or Active
+  Directory and connect as that end user; `/deepsec` shows the end-user context the
+  database received, changes data roles and attributes on the fly, and evaluates the
+  effective access — the way to analyse and stress-test DDS policies without writing an
+  application. See the [DDS Guide](USERGUIDE-DDS.md).
 
 ---
 
@@ -224,14 +230,43 @@ quinsql connect-save --name adb-prod \
 
 ```bash
 # Connect using a saved profile
-quinsql connect -p prod-hr
+quinsql connect prod-hr
 
-# Launch with a profile picker (if no profile is specified)
+# Launch the interactive profile picker
 quinsql
 ```
 
-When launched without a profile, QuinSQL displays an interactive profile picker where you can
+When launched without a subcommand, QuinSQL displays an interactive profile picker where you can
 select a saved profile with the arrow keys and press Enter.
+
+### External identity profiles (OCI IAM, Entra ID, LDAP, AD)
+
+A profile can authenticate the person through an identity provider or a directory instead
+of a database password, and connect to an Oracle Database with Deep Data Security as that
+end user. `--type` selects the provider; the rest of the settings come from a TOML file:
+
+```bash
+# OCI IAM, browser sign-in, session on behalf of the end user
+quinsql connect-save --name OCI-obo --type oci --grant auth-code \
+                     --dsn "tcps://db.example.com:2484/HRPDB" --config oci-iam.toml
+
+# Active Directory: QuinSQL binds to the directory, the database knows the END USER by name
+quinsql connect-save --name AD-obo --type ad --user asmith \
+                     --dsn "tcps://db.example.com:2484/HRPDB" --config ad-contoso.toml
+```
+
+| `--type` | Authenticates through | Grants / flow |
+|---|---|---|
+| `oci` | OCI IAM identity domain | `auth-code`, `device-code`, `client-credentials` |
+| `entra` | Microsoft Entra ID | `auth-code`, `device-code`, `client-credentials` |
+| `ldap` | LDAP directory (OpenLDAP-style) | user or service bind |
+| `ad` (`msad`) | Active Directory | user or service bind, nested and primary groups |
+
+Every secret (client secret, pool password, directory password) is prompted once and goes
+to the credential store; the identity provider and the directory are verified before the
+profile is saved. Annotated TOML examples are in `examples/idp-config/`. The
+[DDS Guide](USERGUIDE-DDS.md) covers the data access patterns, the `/deepsec` command and
+the sign-in flags (`--fresh`, `--login`, `--no-browser`).
 
 ### Deleting a profile
 
@@ -328,3 +363,4 @@ see the [TUI Guide](USERGUIDE-TUI.md#schedule) and the
 | [TUI Guide](USERGUIDE-TUI.md) | Interactive REPL, slash-commands, `/schedule` jobs, scroll mode, SQL*Plus compat |
 | [AI Guide](USERGUIDE-AI.md) | `/ask`, ORA-error explain and fix, agent skills, LLM configuration |
 | [LOAD / UNLOAD Guide](USERGUIDE-LOAD-UNLOAD.md) | Data import/export, Parquet, Arrow, all format options |
+| [DDS Guide](USERGUIDE-DDS.md) | Oracle Deep Data Security: data access patterns, OCI IAM / Entra ID / LDAP / AD profiles, `/deepsec` |

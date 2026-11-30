@@ -22,7 +22,6 @@
 - [SQL\*Plus Commands in the TUI](#sqlplus-commands-in-the-tui)
   - [Substitution variables and prompts](#substitution-variables-and-prompts)
 - [Slash Commands](#slash-commands)
-  - [/help](#help)
   - [/connect](#connect)
   - [/profile](#profile)
   - [/format](#format)
@@ -32,6 +31,7 @@
   - [/catalog](#catalog)
   - [/graph](#graph)
   - [/audit](#audit)
+  - [/deepsec](#deepsec)
   - [/ask](#ask)
   - [/skills](#skills)
   - [/schedule](#schedule)
@@ -58,8 +58,7 @@ and a persistent scrollback area that keeps the full session history visible.
 quinsql
 
 # Connect directly to a saved profile
-quinsql connect -p dev-hr
-quinsql -p dev-hr          # shorthand
+quinsql connect dev-hr
 ```
 
 ---
@@ -385,6 +384,24 @@ appended when the file name has no extension.  In scripts (`@file`,
 `quinsql file`, scheduled jobs) `SET TERMOUT OFF` suppresses screen output
 while the spool file still receives everything.
 
+Several `SET` options may share one line, as in SQL\*Plus
+(`SET FEEDBACK OFF LINESIZE 200 SERVEROUTPUT ON SIZE UNLIMITED`).
+
+`@script [args]` / `START script [args]` run a script with `args` bound to
+`&1..&n`; the file is searched in the working directory, the calling
+script's directory, then each `SQLPATH` (or `ORACLE_PATH`) directory, with
+`.sql` assumed when the name has no extension. `@@script` is always relative
+to the calling script.
+
+**Login scripts.** When the TUI starts, and again after every `/connect` or
+`CONNECT`, QuinSQL runs the site profile (`[compat] site_profile` in
+`config.toml`, or `$ORACLE_HOME/sqlplus/admin/glogin.sql` when present) and
+then `login.sql` (working directory, else `SQLPATH`), exactly like SQL\*Plus
+`glogin.sql`/`login.sql`. Their output appears in the scrollback right after
+the connection banner. Put your usual `SET LINESIZE …`, `SET SERVEROUTPUT ON`,
+`COLUMN … FORMAT …` there once instead of retyping them. Disable with
+`[compat] login_script = false`.
+
 `SHOW` topics are supported too:
 
 ```sql
@@ -497,6 +514,24 @@ Switches to a different connection profile without restarting QuinSQL.
 /conn dev-hr
 /connect              -- opens interactive profile picker
 ```
+
+For external identity profiles (`oci`/`entra` — see
+[USERGUIDE-DDS.md](USERGUIDE-DDS.md)) three login flags are accepted:
+
+| Flag | Effect |
+|---|---|
+| `--fresh` | Ignore the token cache and the refresh token: new sign-in + new app token |
+| `--login` | `--fresh` plus `prompt=login`: the IdP asks for credentials even with SSO alive |
+| `--no-browser` | Do not open a browser; print the URL / device code only |
+
+They are not valid for `ldap`/`ad` profiles — a directory login rebinds on
+every connect anyway (`--login are only valid for oci/entra profiles …`).
+
+**Same-profile carry-over:** `/connect <same external profile>`
+re-authenticates *and* keeps the current `/deepsec` edits — the edited
+end-user context is re-pushed onto the new session, so this is also how new
+group membership reaches the session. Switching to a *different* profile
+always starts with a clean login-baseline context.
 
 **Disconnected state:** a failed `CONNECT` (typed or inside a `@` script)
 leaves the session disconnected — SQL\*Plus semantics. The prompt then reads
@@ -858,6 +893,79 @@ AI-generated rows carry gate labels such as `AiConfirmed`, `AiProposal`,
 /audit --export /tmp/audit-export.jsonl
 /audit --last 100 --search "DELETE"
 ```
+
+---
+
+### /deepsec
+
+[^ top](#table-of-contents)
+
+Deep Data Security: inspect and mutate the end-user security context of an
+external profile (`oci`/`entra`/`ldap`/`ad`) and evaluate the access it really
+produces. `/deepsec` on a local profile prints
+`profile '<name>' is a local profile — no end-user context`. Full background,
+every flag and the lab it all comes from:
+[USERGUIDE-DDS.md](USERGUIDE-DDS.md).
+
+| Subcommand | What it does |
+|---|---|
+| `/deepsec euc [--raw] [--token access\|id\|app]` | The end-user context + status as two JSON documents; `--raw` the application document as sent; `--token` one raw token on demand |
+| `/deepsec set <path>=<value>` | `attributes.<SCHEMA>.<CTX>.<name>`, `data_roles+=<ROLE>`, `identity.key`/`identity.name` (ldap/ad) |
+| `/deepsec unset <path>` | `attributes.<SCHEMA>.<CTX>.<name>` (restores the schema default), `data_roles-=<ROLE>` |
+| `/deepsec reset` | Drop edits back to the login baseline + `--dds`, re-push |
+| `/deepsec clear` | Detach the context — the session continues as the application/pool account |
+| `/deepsec eval [--verbose] [--contexts] [--explain]` | Effective access: active roles with origins, per-object grants, predicate attributes resolved |
+
+`/deepsec euc` output (trimmed):
+
+```
+▸ end-user context
+{ "profile":  { "name": "ENTRA-obo", "type": "entra", "access": "on-behalf-of" },
+  "identity": { "kind": "token", "subject": "alice@<my_company>.onmicrosoft.com", … },
+  "data_roles": ["DDSLAB_SALESREP_ROLE"],
+  "attributes": { "DDSLAB.LAB_CTX": { "network_zone": "CORP", "department": "" } } }
+▸ status
+{ "session": { "end_user": "alice@…", "account": "DDSLAB_APP", "attached": true },
+  "pushed":  { "at": "…", "payload_bytes": 1842, "dirty": false },
+  "token_lifetimes": { "user": "47m", "app": "58m", "user_renewable": true },
+  "provenance": { "data_roles.DDSLAB_SALESREP_ROLE": "token", … } }
+```
+
+Every `set`/`unset`/`reset`/`clear` rebuilds and re-pushes the complete
+document through the normal policy gate and audit (a `[Y/n]` prompt appears
+under a `confirm` policy). Examples with their expected output:
+
+```
+alice@OCI-obo ▸ /deepsec set attributes.DDSLAB.LAB_CTX.network_zone=CORP
+  attributes.DDSLAB.LAB_CTX.network_zone = "CORP"
+  DDS context pushed (0 roles, 3 attributes incl. defaults, ≈106 bytes)
+
+alice@OCI-obo ▸ /deepsec unset attributes.DDSLAB.LAB_CTX.network_zone
+  unset attributes.DDSLAB.LAB_CTX.network_zone
+  DDS context pushed (0 roles, 3 attributes incl. defaults, ≈99 bytes)
+
+alice@OCI-obo ▸ /deepsec set data_roles+=DDSLAB_CATALOG_ROLE
+  data_roles = ["DDSLAB_CATALOG_ROLE"]
+  DDS context pushed (1 roles, 3 attributes incl. defaults, ≈128 bytes)
+
+alice@OCI-obo ▸ /deepsec clear
+  alice end-user security context is no longer attached; session continues as application identity DDSLAB_APP (/deepsec reset re-attaches)
+  server-side attributes reset to defaults
+
+DDSLAB_APP@OCI-obo ▸ /deepsec reset
+  baseline restored (login + --dds)
+  DDS context pushed (0 roles, 3 attributes incl. defaults, ≈106 bytes)
+```
+
+`/deepsec eval` shows the roles the database actually activated and every
+reachable object with the grant behind it (`--verbose` appends the raw rows,
+`--contexts` the context definitions, `--explain` an LLM narrative — see
+[USERGUIDE-DDS.md](USERGUIDE-DDS.md#evaluating-effective-access-deepsec-eval)).
+
+**Prompt and status bar:** the prompt shows `end_user@profile` while a
+context is attached — `alice@OCI-obo ▸` — and the account after
+`/deepsec clear` — `DDSLAB_APP@OCI-obo ▸`. When a session token has under 15
+minutes left the status bar shows a `token ⏱ Nm` / `app ⏱ Nm` chip.
 
 ---
 

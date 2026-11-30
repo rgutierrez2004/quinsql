@@ -7,11 +7,12 @@
 ## Table of Contents
 
 - [Overview](#overview)
-- [Global Flag: `-p / --profile`](#global-flag--p----profile)
+- [Profile Flag: `-p / --profile` (exec, file)](#profile-flag--p----profile-exec-file)
 - [Commands](#commands)
   - [connect](#connect)
   - [connect-save](#connect-save)
   - [connect-list](#connect-list)
+  - [connect-test](#connect-test)
   - [connect-delete](#connect-delete)
   - [exec](#exec)
   - [file](#file)
@@ -38,26 +39,29 @@ terminal UI. It is designed for automation, CI/CD pipelines, and shell scripting
 
 ```bash
 # General form
-quinsql <command> [options] [-p <profile>]
+quinsql <command> [options]
 ```
 
-All CLI commands honour the global `-p / --profile` flag to specify which saved connection
-profile to use.
+The `exec` and `file` commands take a `-p / --profile` option to specify which saved
+connection profile to use.
 
 ---
 
-## Global Flag: `-p / --profile`
+## Profile Flag: `-p / --profile` (exec, file)
 
 [^ top](#table-of-contents)
 
 ```bash
--p, --profile <name>
+quinsql exec "<SQL>" -p <name>
+quinsql file <script.sql> -p <name>
 ```
 
-Specifies the saved connection profile to use. If omitted, QuinSQL uses the profile marked
-as the default (if one exists) or prompts you to pick one interactively.
+Connection profile to use — an option of the `exec` and `file` subcommands, placed
+after the subcommand. If omitted, QuinSQL falls back to `default_profile` in the
+config (if one exists).
 
-The `-p` flag works with `connect`, `exec` and `file` subcommands.
+`connect` does not accept `-p` — it takes the profile as a positional argument
+(`quinsql connect <PROFILE>`).
 
 ```bash
 quinsql exec "SELECT SYSDATE FROM dual" -p prod-hr
@@ -74,16 +78,27 @@ quinsql file deploy.sql -p prod-hr
 
 [^ top](#table-of-contents)
 
-Opens the interactive TUI. If no profile is given, the profile picker is shown.
+Opens the interactive TUI on the given profile. The profile name is required.
 
 ```bash
-quinsql connect [PROFILE]
-quinsql connect -p prod-hr
-quinsql                        # same as connect with no argument
+quinsql connect <PROFILE> [--dds <file>] [--fresh] [--login] [--no-browser]
+quinsql connect prod-hr
+quinsql                        # no subcommand: interactive profile picker
 ```
 
-`connect` is also the default command — running `quinsql` with no subcommand is equivalent
-to `quinsql connect`.
+Running `quinsql` with no subcommand opens the interactive profile picker.
+
+| Flag | Description |
+|---|---|
+| `--dds <file>` | Deep Data Security context file (JSON) merged into the end-user context of an external profile (also accepted on the bare `quinsql` picker command); ignored with a notice on local profiles — see [USERGUIDE-DDS.md](USERGUIDE-DDS.md#the---dds-context-file) |
+| `--fresh` | Ignore the token cache and the refresh token: new sign-in + new app token (external profiles only) |
+| `--login` | `--fresh` plus `prompt=login`: the IdP asks for credentials even when the browser still has a session |
+| `--no-browser` | Do not open a browser; print the URL / device code only. The auth-code grant still finishes on the loopback callback `http://localhost:8765/callback` — over SSH forward the port or use a device-code profile |
+
+The three login flags apply to that one sign-in only, are ignored with a
+notice on local profiles, and are rejected on `ldap`/`ad` profiles
+(`--login are only valid for oci/entra profiles`). See
+[USERGUIDE-DDS.md](USERGUIDE-DDS.md#connect-flags---fresh---login---no-browser).
 
 ---
 
@@ -103,11 +118,14 @@ quinsql connect-save --name <name> --dsn <dsn> --user <user> [options]
 
 | Flag | Required | Description |
 |---|---|---|
-| `--name <name>` | Yes | Profile name; used with `-p` everywhere |
+| `--name <name>` | Yes | Profile name; used with `quinsql connect <name>` and `-p` for `exec`/`file` |
 | `--dsn <dsn>` | Yes | Connect string: EZConnect, full descriptor, or TNS alias |
-| `--user <user>` | Yes | Oracle database username |
-| `--sysdba` | No | Connect with SYSDBA privilege |
-| `--sysoper` | No | Connect with SYSOPER privilege |
+| `--user <user>` | Yes | Oracle database username; for `--type ldap`/`ad` the directory login |
+| `--type <type>` | No | `local` (default) or an external identity: `oci`, `entra`, `ldap`, `ad` (`msad` is an alias of `ad`) |
+| `--grant <grant>` | No | OIDC grant for `--type oci`/`entra` (required there): `auth-code`, `device-code`, `client-credentials`; rejected for `ldap`/`ad` |
+| `--config <file>` | No | TOML with the external profile's `[database]`/`[idp]`/`[directory]` settings; required for every external type |
+| `--sysdba` | No | Connect with SYSDBA privilege (local profiles only) |
+| `--sysoper` | No | Connect with SYSOPER privilege (local profiles only) |
 | `--wallet-path <path>` | No | Path to a wallet `.zip` file or an already-extracted wallet directory |
 | `--policy <preset>` | No | Safety policy preset; default `global` |
 
@@ -182,6 +200,110 @@ quinsql connect-save --name adb-dev \
                      --wallet-path ~/.quinsql/wallets/adb-dev
 ```
 
+**External identity profiles (`oci` / `entra` / `ldap` / `ad`)**
+
+For profiles that authenticate through an identity provider or a directory
+(Oracle Deep Data Security), all IdP/directory settings live in the
+`--config` TOML — see [USERGUIDE-DDS.md](USERGUIDE-DDS.md#creating-profiles)
+for the full key reference and `examples/idp-config/` for templates.
+
+```bash
+# OCI IAM, in-app-context, browser sign-in
+# (on-behalf-of is rejected on OCI — no OBO token exchange)
+quinsql connect-save --name ORCLOCI-inapp --type oci --grant auth-code \
+    --dsn tcps://dbhost:2484/ORCLOCI --config oci-iam.toml
+
+# Entra ID, on-behalf-of, device code
+quinsql connect-save --name ORCLENTRA-obo --type entra --grant device-code \
+    --dsn tcps://dbhost:2484/ORCLENTRA --wallet-path ~/.quinsql/wallets/dbhost \
+    --config entra-id.toml
+
+# Active Directory — --user is the directory login, no --grant
+quinsql connect-save --name ORCLOCI-ad-obo --type ad --user asmith \
+    --dsn tcps://dbhost:2484/ORCLOCI --wallet-path ~/.quinsql/wallets/dbhost \
+    --config ad-contoso.toml
+```
+
+```toml
+# oci-iam.toml — trimmed; see examples/idp-config/oci-iam.toml
+metadata_profile = "SYSTEMpro"          # local profile for dictionary reads — required
+
+[database]
+access = "in-app-context"               # required: direct-user | direct-app | on-behalf-of | in-app-context
+
+[idp]
+provider      = "oci"
+issuer        = "https://idcs-<id>.identity.oraclecloud.com"
+client_id     = "…"
+client_secret = "…"                     # moved to the credential store at save time
+db_scope      = "https://dbhost:1521/ORCLOCIall"
+user_scope    = "https://<client_host>/quinsql/access"   # client app's own sign-in scope — required for
+                                                  # on-behalf-of; optional for in-app-context (without it
+                                                  # the end-user token carries the database audience —
+                                                  # connect-save warns; /deepsec euc shows
+                                                  # session.end_user_token_audience)
+```
+
+```toml
+# entra-id.toml — trimmed; device-code needs "Allow public client flows" on the app registration
+metadata_profile = "SYSTEMpro"
+
+[database]
+access = "on-behalf-of"
+# obo_form = "single-token"             # default; "two-token" also sends the end-user token
+
+[idp]
+provider      = "entra"
+tenant_id     = "<tenant-guid>"
+client_id     = "…"
+client_secret = "…"
+db_scope      = "https://<domain>/<db-app-id>/sessions:scope:connect"
+user_scope    = "<client-id>/sessions:scope:connect"   # GUID form — NOT api://<client-id>/… (AADSTS90009 on refresh)
+```
+
+```toml
+# ad-contoso.toml — trimmed; see examples/idp-config/ad-generic.toml for every key
+metadata_profile = "SYSTEMpro"
+
+[database]
+access = "on-behalf-of"
+
+[directory]
+server           = "ldaps://ad2019.contoso.com:636"
+tls_ca_file      = "certs/ad2019-cacert.pem"
+bind_mode        = "user"
+user_dn_template = "{user}@contoso.com"
+base_dn          = "DC=contoso,DC=com"
+user_attrs       = ["department", "displayName", "mail"]
+role_map         = { "CN=DeepSec_WEST,OU=Employees,DC=contoso,DC=com" = "DDSLAB_AD_WEST_ROLE" }
+role_filter      = "^DDSLAB_"
+attribute_context = "DDSLAB.LAB_CTX"
+attribute_map    = { department = "department" }
+
+[idp]                                   # client-credentials source for the database-access token
+provider      = "oci"
+issuer        = "https://idcs-<id>.identity.oraclecloud.com"
+client_id     = "…"
+client_secret = "…"
+app_scope     = "https://dbhost:1521/ORCLPDBall"
+```
+
+`connect-save` verifies everything before storing — TLS server trust, the
+metadata profile + DDS dictionary, the directory bind (ldap/ad), IdP
+discovery, and the pool account when `pool_user` is set:
+
+```
+TLS dbhost:2484… ok
+Metadata profile SYSTEMpro… ok (Oracle 23.26.3.0.0, DDS dictionary 7 views)
+Ldaps://ad2019.contoso.com:636 as asmith… ok
+IdP oci… ok
+Profile 'ORCLOCI-ad-obo' saved to /home/oracle/.quinsql/profiles.db
+Secrets were moved to the credential store — you can delete ad-contoso.toml now.
+```
+
+A failed check saves nothing — no profile row, no credential-store entries,
+no extracted wallet.
+
 ---
 
 ### connect-list
@@ -222,6 +344,102 @@ DSN:         (description= (retry_count=20)(retry_delay=3)(address=(protocol=tcp
 
 ---
 
+### connect-test
+
+[^ top](#table-of-contents)
+
+Exercises an external profile's sign-in and prints the decoded token claims —
+without opening a database session. Available for `oci`, `entra`, `ldap` and
+`ad` profiles (requires the `idp` feature).
+
+```bash
+quinsql connect-test <PROFILE> [--app] [--fresh] [--login] [--no-browser]
+```
+
+| Flag | Description |
+|---|---|
+| `--app` | Also fetch and decode the application token claims |
+| `--fresh` | Ignore the token cache and the refresh token |
+| `--login` | `--fresh` plus `prompt=login`: the IdP asks for credentials even with SSO alive |
+| `--no-browser` | Do not open a browser; print the URL / device code only |
+
+Token profile example (`--app` adds the application-token sections; on an
+`on-behalf-of` profile the OBO exchange runs too, and the two blocks are
+titled `Application token (session logon):` and
+`On-behalf-of token (database_access_token):`):
+
+```bash
+quinsql connect-test ENTRA-obo --app
+```
+
+```
+Access token claims:
+{
+  "aud": "<client_id>",
+  "roles": ["DDS_WEST"],
+  "scp": "User.Read sessions:scope:connect",
+  "upn": "mary@<my_company>.onmicrosoft.com",
+  …
+}
+ID token claims:
+{ … }
+Application token (session logon):
+{
+  "appid": "<client_id>",
+  "appidacr": "1",
+  "aud": "https://<domain>/<db-app-id>",
+  "sub": "<client service principal object id>",
+  "ver": "1.0",
+  …
+}
+On-behalf-of token (database_access_token):
+{
+  "appid": "<client_id>",
+  "aud": "https://<domain>/<db-app-id>",
+  "roles": ["DDS_WEST"],
+  "scp": "sessions:scope:connect",
+  "sub": "<mary's pairwise subject>",
+  …
+}
+```
+
+Entra issues v1.0 tokens here, so the application identity is in `appid`
+(no `azp` or `idtyp`).
+
+(The second block is titled `Application token (database_access_token):`
+on every non-OBO profile — in-app-context, direct-app, directory.)
+
+A second run while the token still has lifetime left prints
+`Using cached token (expires in Nm)` and no browser opens.
+
+Directory profile example — no user grant exists, so the command prints the
+directory login result (the JSON block shows `dn`, `username`, `attrs`, each
+group with `source` and mapped `role`, `data_roles`, `attributes`,
+`warnings`) followed by the application-token claims:
+
+```bash
+quinsql connect-test AD-obo
+```
+
+```
+Directory login: ldaps://ad2019.contoso.com:636 as asmith
+{ "dn": "CN=Ana Smith,OU=Employees,DC=contoso,DC=com",
+  "username": "asmith",
+  "groups": [ { "dn": "CN=DeepSec_WEST,…", "name": "DeepSec_WEST", "source": "member-of",
+                "role": "DDSLAB_AD_WEST_ROLE" },
+              { "dn": "…Domain Users…", "name": "Domain Users", "source": "primary", "role": null } ],
+  "data_roles": ["DDSLAB_AD_WEST_ROLE"],
+  "attributes": { "DDSLAB.LAB_CTX": { "department": "FINANCE" } },
+  "warnings": [] }
+Application token (database_access_token):
+  …
+```
+
+`--fresh`/`--login`/`--no-browser` are rejected for `ldap`/`ad`
+(`--fresh are only valid for oci/entra profiles ('ORCLOCI-ad-obo' is type ad)`).
+
+---
+
 ### connect-delete
 
 [^ top](#table-of-contents)
@@ -250,21 +468,30 @@ quinsql connect-delete --all
 Executes a single SQL statement against a saved profile and prints the result to stdout.
 
 ```bash
-quinsql exec "<SQL>" -p <profile> [--format <fmt>] [--no-header]
+quinsql exec "<SQL>" -p <profile> [--format <fmt>] [--no-header] [--no-login-script]
 ```
 
 **Arguments:**
 
 | Flag | Description |
 |---|---|
+| `-p, --profile <name>` | Connection profile to use, valid only exec and file commands |
 | `--format <fmt>` | Output format (see [Output Formats](#output-formats)); default `table`, or `csv` when stdout is piped and no `--format` is given |
 | `--no-header` | Omit the column header row |
+| `--no-login-script` | Skip the site profile and `login.sql` for this run (see [Login scripts](#login-scripts-loginsql--site-profile)) |
+| `-v, --verbose` | Show sign-in and DDS context progress on stderr for external profiles (oci/entra/ldap/ad); silent by default like a local profile |
 
 **Examples:**
 
 ```bash
 # Count rows
 quinsql exec "SELECT COUNT(*) FROM employees" -p dev-hr
+
+# External profile — same output; -v adds the sign-in/DDS progress on stderr
+quinsql exec "SELECT COUNT(*) FROM ddslab.customers" -p ENTRA-obo
+quinsql exec "SELECT COUNT(*) FROM ddslab.customers" -p ENTRA-obo -v
+# stderr: Using cached sign-in for alice@…, expires in Ns
+#         DDS context attached (0 roles, 0 attributes)
 
 # Query with JSON output — pipe to jq
 quinsql exec "SELECT employee_id, last_name FROM employees WHERE department_id = 90" \
@@ -291,15 +518,24 @@ Runs a SQL script file. All SQL\*Plus-compatible statements are supported.
 LOAD and UNLOAD commands (SQLcl-compatible) are also supported — see [LOAD/UNLOAD Guide](USERGUIDE-LOAD-UNLOAD.md).
 
 ```bash
-quinsql file <script.sql> -p <profile> [--format <fmt>] [--no-header]
+quinsql file <script.sql> [arg ...] -p <profile> [--format <fmt>] [--no-header] [--no-login-script]
 ```
 
 **Arguments:**
 
 | Flag | Description |
 |---|---|
+| `<script.sql> [arg ...]` | Script to run, followed by optional positional arguments bound to `&1`, `&2`, … — the equivalent of `sqlplus user/pw @script arg …`. Arguments that start with `-` must follow a `--` separator |
+| `-p, --profile <name>` | Connection profile to use, valid only exec and file commands |
 | `--format <fmt>` | Output format for `SELECT` results; default `table` — `file` always keeps `table` when piped (SQL\*Plus scripts redirected to a log must not change format); the piped-CSV default applies to `exec` only |
 | `--no-header` | Omit column headers |
+| `--no-login-script` | Skip the site profile and `login.sql` for this run (see [Login scripts](#login-scripts-loginsql--site-profile)) |
+| `-v, --verbose` | Show sign-in and DDS context progress on stderr for external profiles (oci/entra/ldap/ad); silent by default like a local profile |
+
+**Script lookup:** the path is tried as given (relative to the working
+directory), then in each directory of `SQLPATH` (and `ORACLE_PATH` on
+Linux/macOS); a name without extension also tries `<name>.sql` — the same
+search order as `@script` in SQL\*Plus.
 
 **Examples:**
 
@@ -307,11 +543,18 @@ quinsql file <script.sql> -p <profile> [--format <fmt>] [--no-header]
 # Run a deployment script
 quinsql file deploy.sql -p prod-hr
 
+# Pass script arguments — &1 = env.sql, &2 = entra (sqlplus @verify.sql env.sql entra)
+quinsql file verify.sql env.sql entra -p prod-hr
+
 # Run schema setup and capture output
 quinsql file create_schema.sql -p dev-hr 2>&1 | tee setup.log
 
 # Run a script with CSV output
 quinsql file report.sql -p dev-hr --format csv > report.csv
+
+# Script on an external profile — identical output; -v shows the sign-in progress
+printf 'SHOW USER\nSELECT COUNT(*) FROM ddslab.customers;\n' > /tmp/s.sql
+quinsql file /tmp/s.sql -p ENTRA-obo -v
 
 # Inline script using process substitution (Linux/macOS)
 quinsql file <(printf 'SELECT SYSDATE FROM dual;') -p dev-hr
@@ -378,6 +621,11 @@ see the [TUI Guide](USERGUIDE-TUI.md#schedule).
 ```bash
 quinsql job <id>          # e.g. quinsql job j-0143
 ```
+
+Jobs cannot run on external identity profiles (`oci`/`entra`/`ldap`/`ad`):
+`quinsql job` refuses them with `external profiles cannot run via
+"quinsql job" — use "quinsql exec -p <profile>"` — an interactive sign-in or
+directory bind cannot be serviced unattended.
 
 The runner executes the job's `.sql` script through the normal QuinSQL
 pipeline — same policy gates and audit journal — writing per-run output to
@@ -688,6 +936,7 @@ All standard SQL\*Plus commands are supported:
 
 | Command | Description |
 |---|---|
+| `SET <opt> <val> [<opt> <val> …]` | Several options may be set in one command, as in SQL\*Plus (`SET ECHO OFF FEEDBACK OFF VERIFY OFF LINESIZE 200 SERVEROUTPUT ON SIZE UNLIMITED`); each is applied in order, an unknown option reports `SP2-0158` without blocking the others |
 | `SET FEEDBACK ON\|OFF` | Show/hide row counts and completion messages |
 | `SET ECHO ON\|OFF` | Echo each command before executing |
 | `SET HEADING ON\|OFF` | Show/hide column headers |
@@ -708,7 +957,7 @@ All standard SQL\*Plus commands are supported:
 | `SET SQLPROMPT` / `SET LONGCHUNKSIZE` | Accepted and ignored |
 | `SET EXITCOMMIT ON\|OFF` | Whether ending the session commits (default `ON`) or rolls back uncommitted work |
 | `DEFINE <var> = <value>` | Define a substitution variable |
-| `@<file>` / `@@<file>` | Run a script (absolute / relative path) |
+| `@<file> [args]` / `START <file> [args]` / `@@<file> [args]` | Run a script; `args` are bound to `&1..&n`. `@`/`START` search the working directory, the calling script's directory, then `SQLPATH` (`ORACLE_PATH` on Linux/macOS); `@@` is relative to the calling script only. `.sql` is assumed when the name has no extension |
 | `SPOOL <file> [CREATE\|REPLACE\|APPEND]` / `SPOOL OFF` | Write output to a file (quote paths containing spaces; `.lst` added when the file name has no extension) |
 | `SET TERMOUT OFF` | Suppress screen output produced by scripts (`file`, `@`, `job`) — the SPOOL file still receives everything |
 | `WHENEVER SQLERROR EXIT [code] [COMMIT\|ROLLBACK]` | Exit on error with a code; the optional keyword picks the transaction disposition (default: `EXITCOMMIT` → commit) |
@@ -741,6 +990,30 @@ All standard SQL\*Plus commands are supported:
 | `SHOW ERRORS [type [schema.]name]` | Compilation errors |
 | `SHOW ALL` / `SHOW <setting>` | Session settings (`LINESIZE`, `DEFINE`, `VERIFY`, …) |
 | `EXIT [code\|:bind\|<var>] [COMMIT\|ROLLBACK]` / `QUIT …` | Exit with a POSIX code. `EXIT :x` uses the bind variable's value (non-numeric → 1); a bare `<var>` reads a `DEFINE` substitution variable. `COMMIT`/`ROLLBACK` override `EXITCOMMIT` for this exit |
+
+### Login scripts (`login.sql` / site profile)
+
+Like SQL\*Plus, QuinSQL runs two optional profile scripts at the start of
+every session (`exec`, `file`, `job` and the TUI) and again after each
+successful `CONNECT` / `/connect`, in this order:
+
+| Script | Where QuinSQL looks | SQL\*Plus equivalent |
+|---|---|---|
+| Site profile | `[compat] site_profile = "<path>"` in `config.toml`; when unset, `$ORACLE_HOME/sqlplus/admin/glogin.sql` if it exists | `glogin.sql` |
+| User profile | `login.sql` in the working directory, else the first `login.sql` in a `SQLPATH` (or `ORACLE_PATH`) directory | `login.sql` |
+
+They are ordinary scripts: `SET`, `DEFINE`, `COLUMN`, `PROMPT`, … run
+through the normal pipeline and are audited like any other statement. A
+missing file is silently skipped; a failing statement prints its error and
+the session continues. To disable them set `[compat] login_script = false`,
+or pass `--no-login-script` to `exec`/`file` for a single run (useful in CI
+where output must not depend on the operator's `login.sql`).
+
+```toml
+[compat]
+site_profile = "~/.quinsql/glogin.sql"   # optional
+login_script = true                       # default
+```
 
 **Display settings**
 
