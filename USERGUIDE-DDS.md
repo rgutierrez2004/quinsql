@@ -93,8 +93,6 @@ Why this matters:
   `CREATE END USER <name>` in the database for each end user.
 - Optional lab: `examples/dds-lab/` builds a complete DDS playground (schema
   `DDSLAB`, roles, grants, policies, IdP switch, directory end user).
-  `IDP-DDS-OCI-TEST.md`, `IDP-DDS-ENTRA-TEST.md` and `IDP-DDS-AD-TEST.md`
-  walk it end to end for OCI IAM, Entra ID and AD.
 
 ---
 
@@ -914,6 +912,3 @@ Lines are appended; the file is never truncated by QuinSQL.
 
 - [USERGUIDE-CLI.md](USERGUIDE-CLI.md) — `connect`, `connect-save`, `connect-test`, headless flags
 - [USERGUIDE-TUI.md](USERGUIDE-TUI.md) — `/connect`, `/deepsec` in the REPL
-- `IDP-DDS-OCI-TEST.md`, `IDP-DDS-ENTRA-TEST.md`, `IDP-DDS-AD-TEST.md` — the lab walkthroughs every output above comes from (one per identity provider / directory)
-- `examples/idp-config/` — profile TOML templates per provider
-- `examples/dds-lab/` — the self-contained DDS lab schema
